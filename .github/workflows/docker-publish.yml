@@ -1,4 +1,4 @@
-name: Publish PHP Docker Image
+name: Publish Runtime Image
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
       - '*-apache-r[0-9]*'
       - '*-fpm'
       - '*-fpm-r[0-9]*'
+      - 'node-*'
 
 permissions:
   contents: read
@@ -19,24 +20,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Read PHP version and runtime from tag
+      - name: Resolve release tag
         id: runtime
         shell: bash
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
+        run: bash scripts/resolve-release.sh "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
-          if [[ ! "$RELEASE_TAG" =~ ^([0-9]+\.[0-9]+(\.[0-9]+)?)-(apache|fpm)(-r[0-9]+)?$ ]]; then
-            echo "Invalid tag: $RELEASE_TAG"
-            exit 1
-          fi
-
-          PHP_VERSION="${BASH_REMATCH[1]}"
-          RUNTIME="${BASH_REMATCH[3]}"
-
-          echo "php_version=$PHP_VERSION" >> "$GITHUB_OUTPUT"
-          echo "dockerfile=Dockerfile.$RUNTIME" >> "$GITHUB_OUTPUT"
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -50,9 +44,10 @@ jobs:
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ steps.runtime.outputs.context }}
           file: ${{ steps.runtime.outputs.dockerfile }}
-          build-args: |
-            PHP_VERSION=${{ steps.runtime.outputs.php_version }}
+          build-args: ${{ steps.runtime.outputs.build_arg }}
+          platforms: linux/amd64,linux/arm64
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           push: true
-          tags: kokbisajalan/php:${{ github.ref_name }}
+          tags: ${{ steps.runtime.outputs.image }}
